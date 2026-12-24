@@ -1,0 +1,2 @@
+# Optional: enables zstd decompression for long/compressed WeChat 4.x messages
+zstandard>=0.21

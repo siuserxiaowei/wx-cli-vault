@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.venv/
+.DS_Store
+
+# Never commit local keys, configs, decrypted databases, exports or digests
+*.db
+*.db-wal
+*.db-shm
+*.toml
+keys.json
+wechat-keys.json
+*.log
+exports/
+digests/
+wechat/
+tmp/
+*.bak
