@@ -42,7 +42,7 @@ description: Use when the user asks about WeChat messages, contacts, conversatio
 | 收藏夹检索 | `wxv favorites --type article --query "<词>" --json` | text/image/video/article/file/note/video_channel |
 | 聊天图片定位 / 解码 / OCR | `wxv images "<会话>" --since 7d --decode --ocr --json` | 严格匹配 `packed_info_data` MD5，零依赖 macOS Vision 优先（回退 Tesseract） |
 | 新鲜度检查 / 刷新 / 诊断 | `wxv freshness --json` / `wxv refresh` / `wxv doctor --json` | 安全诊断，永不打印密钥 |
-| **底层直通（完全兼容 `wx-cli`）** | `wxv status` / `wxv key extract\|set` / `wxv decode-image` / `wxv server` | 透明透传至 `wx-cli`，或直接执行 `wx-cli ...` |
+| **底层兼容（不含密钥命令）** | `wxv status` / `wxv decode-image` / `wxv server` | `wxv status` 支持 `--redact-identifiers` 与 `--json`；`wxv` 刻意屏蔽 `key` 以严守只读/零密钥边界，密钥维护仅直接走 `wx-cli key` |
 
 ## 常用一键组合
 
