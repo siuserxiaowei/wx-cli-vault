@@ -1,26 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# One-click macOS installer for wx-cli-vault:
-# 1. Installs Python optional dep (`zstandard`) for compressed WeChat 4.x messages
-# 2. Clones & builds latest pandorafuture/wx-cli (Rust) to ~/.local/bin/wx-cli
-# 3. Links/copies this skill into ~/.agents/skills/wx-cli (and Claude/Gemini skill dirs if present)
-# 4. Runs unit tests and prints key setup instructions
+# One-click macOS installer for the unified WeChat local data stack (`wxv` 0.2.0 + `wx-cli` + Skill):
+# 1. Clones & builds latest `pandorafuture/wx-cli` (Rust) -> ~/.local/bin/wx-cli
+# 2. Clones & installs unified `siuserxiaowei/wx-cli-vault-v2` (`wxv` 0.2.0) in isolated .venv -> ~/.local/bin/wxv
+# 3. Installs/links this Skill into ~/.agents/skills/wx-cli (and ~/.claude/skills, ~/.gemini/skills if present)
+# 4. Runs unit tests for both `wx-cli-vault-v2` and legacy compatibility helpers, then prints first-time key setup guide
 #
 # Usage:
-#   bash install.sh              # Full install (build wx-cli from latest main)
-#   bash install.sh --skip-build # Skip Rust build (if wx-cli is already installed)
+#   bash install.sh              # Full install (wx-cli + wxv 0.2.0 + Skill)
+#   bash install.sh --skip-build # Skip Rust build of wx-cli (if ~/.local/bin/wx-cli is already up to date)
+#   bash install.sh --skip-wxv   # Skip installing/updating wx-cli-vault-v2 (`wxv`)
 #   bash install.sh --dry-run    # Print what would be done without modifying anything
 
 SKIP_BUILD=0
+SKIP_WXV=0
 DRY_RUN=0
 
 for arg in "$@"; do
   case "$arg" in
     --skip-build) SKIP_BUILD=1 ;;
+    --skip-wxv) SKIP_WXV=1 ;;
     --dry-run) DRY_RUN=1 ;;
     -h|--help)
-      sed -n '3,13p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -42,12 +45,15 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL_TARGET="$HOME/.agents/skills/wx-cli"
 WX_CLI_SRC="${WX_CLI_SRC:-$HOME/repos/wx-cli-upstream}"
 WX_CLI_BIN="$HOME/.local/bin/wx-cli"
+WXV_SRC="${WXV_SRC:-$HOME/Projects/wx-cli-vault-v2}"
+WXV_BIN="$HOME/.local/bin/wxv"
+WXV_REPO_URL="${WXV_REPO_URL:-https://github.com/siuserxiaowei/wx-cli-vault-v2.git}"
 
-echo "=== wx-cli-vault Installer ==="
-echo "Repo: $REPO_DIR"
+echo "=== wx-cli-vault Unified Installer (wx-cli + wxv 0.2.0 + Skill) ==="
+echo "Skill Repo: $REPO_DIR"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
-  echo "ERROR: wx-cli currently supports macOS only." >&2
+  echo "ERROR: wx-cli / wxv currently supports macOS only." >&2
   exit 1
 fi
 
@@ -60,20 +66,16 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
+PY_VER="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
 echo "Python: $(python3 --version)"
-
-# 1. Optional Python dependency: zstandard
-if python3 -c "import zstandard" >/dev/null 2>&1; then
-  echo "OK: zstandard already installed"
-else
-  echo "Installing Python dependency: zstandard (for compressed WeChat messages)..."
-  run python3 -m pip install --user -q -r "$REPO_DIR/requirements.txt" || {
-    echo "WARN: pip install zstandard failed (likely PEP 668 externally-managed env)."
-    echo "      You can install via: pip3 install --break-system-packages zstandard  (or brew install python-zstandard)"
-  }
+if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'; then
+  echo "ERROR: wxv 0.2.0 requires Python >= 3.11 (found $PY_VER). Install via: brew install python@3.14" >&2
+  exit 1
 fi
 
-# 2. Build latest pandorafuture/wx-cli from main (supports WeChat 4.1.7+ / 4.2.x)
+run mkdir -p "$HOME/.local/bin"
+
+# 1. Build latest pandorafuture/wx-cli from main (supports WeChat 4.1.7+ / 4.2.x)
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
   if ! command -v git >/dev/null 2>&1; then
     echo "ERROR: git not found. Run: xcode-select --install" >&2
@@ -106,13 +108,50 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
     (cd "$WX_CLI_SRC" && cargo build --release)
   fi
 
-  run mkdir -p "$HOME/.local/bin"
   run cp "$WX_CLI_SRC/target/release/wx-cli" "$WX_CLI_BIN.new"
   run chmod +x "$WX_CLI_BIN.new"
   run mv "$WX_CLI_BIN.new" "$WX_CLI_BIN"
   echo "OK: Installed $WX_CLI_BIN"
 else
-  echo "Skipping wx-cli build (--skip-build)."
+  echo "Skipping wx-cli Rust build (--skip-build)."
+fi
+
+# 2. Clone & install unified wx-cli-vault-v2 (`wxv` 0.2.0) into isolated .venv -> ~/.local/bin/wxv
+if [[ "$SKIP_WXV" -eq 0 ]]; then
+  run mkdir -p "$(dirname "$WXV_SRC")"
+  if [[ -d "$WXV_SRC/.git" ]]; then
+    echo "Updating wx-cli-vault-v2 source: $WXV_SRC"
+    if [[ -n "$(git -C "$WXV_SRC" status --porcelain)" ]]; then
+      echo "WARN: $WXV_SRC has local uncommitted changes; skipping git pull and reinstalling current tree."
+    else
+      run git -C "$WXV_SRC" fetch origin main
+      run git -C "$WXV_SRC" pull --ff-only origin main
+    fi
+  else
+    echo "Cloning wx-cli-vault-v2 into $WXV_SRC..."
+    run git clone "$WXV_REPO_URL" "$WXV_SRC"
+  fi
+
+  if [[ ! -d "$WXV_SRC/.venv" ]]; then
+    echo "Creating isolated Python venv at $WXV_SRC/.venv..."
+    run python3 -m venv "$WXV_SRC/.venv"
+  fi
+
+  # Python 3.14+ includes stdlib compression.zstd; install optional [zstd] extra on 3.11-3.13
+  if python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)'; then
+    echo "Installing wxv 0.2.0 (Python 3.14+ native zstd, zero external deps)..."
+    run "$WXV_SRC/.venv/bin/python" -m pip install -q --no-build-isolation --no-deps -e "$WXV_SRC" 2>/dev/null || \
+      run "$WXV_SRC/.venv/bin/python" -m pip install -q -e "$WXV_SRC"
+  else
+    echo "Installing wxv 0.2.0 with optional [zstd] extra for Python $PY_VER..."
+    run "$WXV_SRC/.venv/bin/python" -m pip install -q -e "$WXV_SRC[zstd]" || \
+      run "$WXV_SRC/.venv/bin/python" -m pip install -q -e "$WXV_SRC"
+  fi
+
+  run ln -sfn "$WXV_SRC/.venv/bin/wxv" "$WXV_BIN"
+  echo "OK: Linked $WXV_BIN -> $WXV_SRC/.venv/bin/wxv"
+else
+  echo "Skipping wx-cli-vault-v2 (wxv) install (--skip-wxv)."
 fi
 
 # Check PATH
@@ -121,7 +160,7 @@ if [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
   echo '  export PATH="$HOME/.local/bin:$PATH"'
 fi
 
-# 3. Install skill into ~/.agents/skills/wx-cli
+# 3. Install Skill into ~/.agents/skills/wx-cli
 run mkdir -p "$HOME/.agents/skills"
 if [[ "$REPO_DIR" != "$SKILL_TARGET" ]]; then
   if [[ -e "$SKILL_TARGET" && ! -L "$SKILL_TARGET" ]]; then
@@ -135,7 +174,7 @@ else
   echo "OK: Already running inside $SKILL_TARGET"
 fi
 
-# Optional convenience symlinks for Claude Code / Gemini CLI
+# Convenience symlinks for Claude Code / Gemini CLI
 for dir in "$HOME/.claude/skills" "$HOME/.gemini/skills"; do
   if [[ -d "$dir" && ! -e "$dir/wx-cli" ]]; then
     run ln -sfn "$SKILL_TARGET" "$dir/wx-cli"
@@ -144,18 +183,27 @@ for dir in "$HOME/.claude/skills" "$HOME/.gemini/skills"; do
 done
 
 # 4. Run unit tests
-echo "Running unit tests..."
-run python3 -m unittest discover -s "$REPO_DIR/tests" -v
+if [[ "$SKIP_WXV" -eq 0 && -d "$WXV_SRC/tests" ]]; then
+  echo "Running wx-cli-vault-v2 (wxv) unit tests..."
+  run "$WXV_SRC/.venv/bin/python" -m unittest discover -s "$WXV_SRC/tests" -v
+fi
+
+if [[ -d "$REPO_DIR/tests" ]]; then
+  echo "Running skill compatibility unit tests..."
+  run python3 -m unittest discover -s "$REPO_DIR/tests" -v
+fi
 
 echo ""
 echo "=== Install Complete ==="
-if [[ "$DRY_RUN" -eq 0 && -x "$WX_CLI_BIN" ]]; then
-  echo "wx-cli version: $("$WX_CLI_BIN" --version)"
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  [[ -x "$WX_CLI_BIN" ]] && echo "wx-cli version: $("$WX_CLI_BIN" --version)"
+  [[ -x "$WXV_BIN" ]] && echo "wxv version:    $("$WXV_BIN" --version)"
 fi
 echo ""
 echo "Next steps (first-time key setup — only needed once per Mac/account):"
-echo "  1. Check SIP & key status (safe, never prints secrets):"
-echo "       python3 ~/.agents/skills/wx-cli/scripts/wx_vault.py doctor-keys"
+echo "  1. Check environment & cache status (safe, never prints secrets):"
+echo "       wxv doctor --json"
+echo "       wx-cli status"
 echo "  2. If your account has NO key yet:"
 echo "       - Option A (recommended): disable SIP in Recovery Mode (csrutil disable),"
 echo "         run: wx-cli doctor --fix && wx-cli key extract --timeout 120"
@@ -164,7 +212,7 @@ echo "       - Option B (no SIP change): if you already have your 32-byte hex ke
 echo "         run: wx-cli key set <account_id> <hex_key>"
 echo "  3. Lock key file permissions & verify:"
 echo "       chmod 600 \"\$HOME/Library/Application Support/wx-cli/config/keys.toml\" 2>/dev/null || true"
-echo "       wx-cli status"
-echo "       python3 ~/.agents/skills/wx-cli/scripts/wx_vault.py unread --limit 5"
+echo "       wxv unread --json"
+echo "       wxv followup --since 14d --json"
 echo ""
 echo "Full guide: $REPO_DIR/docs/FRIEND_SETUP.md"

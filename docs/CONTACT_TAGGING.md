@@ -13,11 +13,9 @@
 ### 1. 先从群聊确定候选人
 
 ```bash
-wx-cli contacts --search "群名"
-python3 ~/.agents/skills/wx-cli/scripts/wx_vault.py \
-  members "群名" --refresh --format json
-python3 ~/.agents/skills/wx-cli/scripts/wx_vault.py \
-  digest-source "群名" --since 30d --refresh
+wxv contacts --search "群名" --json
+wxv members "群名" --json
+wxv digest "群名" --since 30d --save --json
 ```
 
 先用群聊建立候选名单和话题背景，不要因为一次发言就给人下确定结论。
@@ -27,10 +25,10 @@ python3 ~/.agents/skills/wx-cli/scripts/wx_vault.py \
 建议先选 5 人试跑，再扩大范围：
 
 ```bash
-wx-cli query "联系人昵称" --since 180d --all --format json --no-server
+wxv query "联系人昵称" --since 180d --all --json
 ```
 
-涉及私聊、转账或敏感信息时，优先使用 `--output` 写入本地权限受限文件。对外分享或交给云端模型前，使用 `--redact-identifiers` 隐藏 `wxid`、群 ID 等内部标识。
+涉及私聊、转账或敏感信息时，优先使用 `-o/--output` 写入本地权限受限文件（`0600`）。对外分享或交给云端模型前，使用 `--redact-identifiers` 隐藏 `wxid`、群 ID、手机号等内部标识。
 
 ### 3. 让 Agent 输出可复核的建议
 
